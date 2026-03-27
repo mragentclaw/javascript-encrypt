@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Offline ASCII Encryptor</title>
+</head>
+<body>
+  <h2>🔐 ASCII File Encryptor</h2>
+
+  <input type="file" id="fileInput"><br><br>
+  <input type="password" id="password" placeholder="Enter password"><br><br>
+
+  <button onclick="encryptFile()">Encrypt</button>
+  <button onclick="decryptFile()">Decrypt</button>
+
+  <p id="status"></p>
+
+<script>
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+async function deriveKey(password, salt) {
+  const keyMaterial = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(password),
+    "PBKDF2",
+    false,
+    ["deriveKey"]
+  );
+
+  return crypto.subtle.deriveKey(
+    {
+      name: "PBKDF2",
+      salt,
+      iterations: 150000,
+      hash: "SHA-256"
+    },
+    keyMaterial,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+
+// Convert bytes → Base64
+function toBase64(bytes) {
+  return btoa(String.fromCharCode(...bytes));
+}
+
+// Convert Base64 → bytes
+function fromBase64(base64) {
+  return Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+}
+
+async function encryptFile() {
+  const file = document.getElementById("fileInput").files[0];
+  const password = document.getElementById("password").value;
+
+  if (!file || !password) return alert("Select file + password");
+
+  const data = new Uint8Array(await file.arrayBuffer());
+
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+
+  const key = await deriveKey(password, salt);
+
+  const encrypted = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    key,
+    data
+  );
+
+  const combined = new Uint8Array([
+    ...salt,
+    ...iv,
+    ...new Uint8Array(encrypted)
+  ]);
+
+  // 👉 Convert to ASCII-safe Base64
+  const base64 = toBase64(combined);
+
+  downloadText(base64, file.name + ".enc.txt");
+  status("✅ Encrypted (ASCII/Base64)");
+}
+
+async function decryptFile() {
+  const file = document.getElementById("fileInput").files[0];
+  const password = document.getElementById("password").value;
+
+  if (!file || !password) return alert("Select file + password");
+
+  const text = await file.text();
+
+  try {
+    const data = fromBase64(text.trim());
+
+    const salt = data.slice(0, 16);
+    const iv = data.slice(16, 28);
+    const ciphertext = data.slice(28);
+
+    const key = await deriveKey(password, salt);
+
+    const decrypted = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv },
+      key,
+      ciphertext
+    );
+
+    downloadBinary(new Uint8Array(decrypted), file.name.replace(".enc.txt", ""));
+    status("✅ Decrypted");
+  } catch (e) {
+    status("❌ Wrong password or invalid file");
+  }
+}
+
+function downloadBinary(data, filename) {
+  const blob = new Blob([data]);
+  const url = URL.createObjectURL(blob);
+
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+
+  URL.revokeObjectURL(url);
+}
+
+function downloadText(text, filename) {
+  const blob = new Blob([text], { type: "text/plain" });
+  const url = URL.createObjectURL(blob);
+
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+
+  URL.revokeObjectURL(url);
+}
+
+function status(msg) {
+  document.getElementById("status").innerText = msg;
+}
+</script>
+</body>
+</html>

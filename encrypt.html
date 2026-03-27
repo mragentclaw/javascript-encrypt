@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Offline File Encryptor</title>
+</head>
+<body>
+  <h2>🔐 Offline File Encryptor</h2>
+
+  <input type="file" id="fileInput"><br><br>
+  <input type="password" id="password" placeholder="Enter password"><br><br>
+
+  <button onclick="encryptFile()">Encrypt</button>
+  <button onclick="decryptFile()">Decrypt</button>
+
+  <p id="status"></p>
+
+<script>
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+async function deriveKey(password, salt) {
+  const keyMaterial = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(password),
+    "PBKDF2",
+    false,
+    ["deriveKey"]
+  );
+
+  return crypto.subtle.deriveKey(
+    {
+      name: "PBKDF2",
+      salt,
+      iterations: 150000,
+      hash: "SHA-256"
+    },
+    keyMaterial,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+
+async function encryptFile() {
+  const file = document.getElementById("fileInput").files[0];
+  const password = document.getElementById("password").value;
+
+  if (!file || !password) return alert("Select file + password");
+
+  const data = new Uint8Array(await file.arrayBuffer());
+
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+
+  const key = await deriveKey(password, salt);
+
+  const encrypted = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    key,
+    data
+  );
+
+  const result = new Uint8Array([
+    ...salt,
+    ...iv,
+    ...new Uint8Array(encrypted)
+  ]);
+
+  download(result, file.name + ".enc");
+  status("✅ Encrypted");
+}
+
+async function decryptFile() {
+  const file = document.getElementById("fileInput").files[0];
+  const password = document.getElementById("password").value;
+
+  if (!file || !password) return alert("Select file + password");
+
+  const data = new Uint8Array(await file.arrayBuffer());
+
+  const salt = data.slice(0, 16);
+  const iv = data.slice(16, 28);
+  const ciphertext = data.slice(28);
+
+  try {
+    const key = await deriveKey(password, salt);
+
+    const decrypted = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv },
+      key,
+      ciphertext
+    );
+
+    download(new Uint8Array(decrypted), file.name.replace(".enc", ""));
+    status("✅ Decrypted");
+  } catch (e) {
+    status("❌ Wrong password or corrupted file");
+  }
+}
+
+function download(data, filename) {
+  const blob = new Blob([data]);
+  const url = URL.createObjectURL(blob);
+
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+
+  URL.revokeObjectURL(url);
+}
+
+function status(msg) {
+  document.getElementById("status").innerText = msg;
+}
+</script>
+</body>
+</html>
